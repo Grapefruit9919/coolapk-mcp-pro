@@ -1,6 +1,6 @@
 [project]
 name = "coolapk-mcp-pro"
-version = "0.7.1"
+version = "0.8.0"
 description = "酷安社区 MCP Server — AI 原生搜索工具"
 readme = "README.md"
 license = "MIT"
@@ -53,10 +53,10 @@ coolapk = "coolapk_mcp.cli:main"
 coolapk-mcp = "coolapk_mcp.server:main"
 
 [project.urls]
-Homepage = "https://github.com/yufeng-liang/coolapk-mcp-pro"
-Repository = "https://github.com/yufeng-liang/coolapk-mcp-pro"
-Issues = "https://github.com/yufeng-liang/coolapk-mcp-pro/issues"
-Changelog = "https://github.com/yufeng-liang/coolapk-mcp-pro/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/Grapefruit9919/coolapk-mcp-pro"
+Repository = "https://github.com/Grapefruit9919/coolapk-mcp-pro"
+Issues = "https://github.com/Grapefruit9919/coolapk-mcp-pro/issues"
+Changelog = "https://github.com/Grapefruit9919/coolapk-mcp-pro/blob/main/CHANGELOG.md"
 
 [build-system]
 requires = ["setuptools>=77,<81"]
@@ -70,6 +70,10 @@ license-files = ["LICENSE", "NOTICE.md"]
 
 [tool.setuptools.packages.find]
 include = ["coolapk_mcp*"]
+
+[tool.setuptools.package-data]
+coolapk_mcp = ["captcha.html"]
+"coolapk_mcp.auth" = ["auth_blob.b64"]
 
 [tool.pytest.ini_options]
 # pytest-asyncio 自动模式：async def 测试无需逐个加 @pytest.mark.asyncio

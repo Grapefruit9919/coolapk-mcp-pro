@@ -15,7 +15,60 @@
 """
 
 import base64
+import json
+import re
+import secrets
+import time
 import uuid
+import zlib
+
+import httpx
+
+
+async def request_device_code(*, use_env_proxy: bool = False) -> str:
+    """申请独立游客 DUID；只发送合成标识，不携带账号或本机硬件信息。"""
+    key = b"xp7j@&!v5]2k#+3z{n9$q^r%[8f1*d4e:c>0l?m/6)yb-=w}"
+    payload = {
+        "DUv": "com.coolapk.market", "3mS": "v9.0.1", "AAA": "v1.0",
+        "75c": "11e7b222083a4b732b4b14811f6fc05995a01415eb",
+        "sfOo": secrets.token_hex(4).upper()[:7], "foO": secrets.token_hex(8)[:15],
+        "2cO": f"{time.time_ns() / 1e9:.9f}", "w91": secrets.token_hex(16).upper(),
+        "gEd": secrets.token_hex(16), "6yY": secrets.token_hex(32),
+    }
+    compressed = zlib.compress(json.dumps(payload, separators=(",", ":")).encode(), 6)
+    body = bytes(value ^ key[i % len(key)] for i, value in enumerate(compressed))
+    async with httpx.AsyncClient(timeout=20, trust_env=use_env_proxy,
+                                 follow_redirects=False) as client:
+        async with client.stream(
+            "POST",
+            "https://auni.telecome.cn/a/mdna/report?v=8.7&t=m&"
+            "p=F9BD0FBDACFE80FCF34370FBCFEE1A98&r=5bb7efdd4c794f0e9563317b7802b995&n=0&l=2&h=0",
+            content=body,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 8.1; TK Watch Build/OPM2.171019.012)",
+                "Accept-Encoding": "identity",
+            },
+        ) as response:
+            response.raise_for_status()
+            raw = bytearray()
+            async for chunk in response.aiter_bytes():
+                raw.extend(chunk)
+                if len(raw) > 65536:
+                    raise ValueError("数盟响应超过大小限制")
+    decoded = bytes(value ^ key[i % len(key)] for i, value in enumerate(raw))
+    try:
+        decoded = zlib.decompressobj().decompress(decoded, 65537)
+    except zlib.error:
+        pass  # 数盟也会返回未压缩的 JSON。
+    if len(decoded) > 65536:
+        raise ValueError("数盟解压响应超过大小限制")
+    result = json.loads(decoded)
+    device_id = result.get("n_a") if isinstance(result, dict) else None
+    if not isinstance(device_id, str) or not re.fullmatch(r"DU[A-Za-z0-9_-]{8,126}", device_id):
+        raise ValueError("数盟未返回有效设备 ID")
+    plain = f"{device_id}; ; ; ; Xiaomi; Redmi; 23113RKC6C; AQ3A.250226.002; "
+    return base64.b64encode(plain.encode()).decode()[::-1].replace("=", "")
 
 # 旧公共设备码，仅留档对照（已因多账号风控被拉黑，勿再使用）
 LEGACY_SHARED_DEVICE_CODE = (

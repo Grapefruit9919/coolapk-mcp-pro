@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>酷安 MCP 人机验证</title>
+<style>
+body{font:16px/1.7 system-ui,sans-serif;max-width:620px;margin:12vh auto;padding:24px;color:#24332c;background:#f5f8f6}
+button{font:inherit;border:0;border-radius:8px;background:#17824e;color:white;padding:10px 24px;cursor:pointer}
+#status{white-space:pre-wrap} #captcha{position:fixed;inset:0;z-index:9999;pointer-events:none} #captcha>*{pointer-events:auto}
+</style>
+<h1>酷安 MCP 人机验证</h1>
+<p>酷安要求完成一次人机验证。验证结果将交回本机 MCP，之后可以关闭此页。</p>
+<button id="start" disabled>正在加载验证组件…</button>
+<p id="status">此页面不需要输入酷安账号或密码。</p>
+<div id="captcha"></div>
+<script>
+const captchaId = __CAPTCHA_ID__;
+const button = document.getElementById('start');
+const status = document.getElementById('status');
+const script = document.createElement('script');
+script.src = 'https://cstaticdun.126.net/load.min.js';
+script.onerror = () => { status.textContent = '验证码组件加载失败，请检查网络后刷新页面。'; };
+script.onload = () => { button.disabled = false; button.textContent = '开始验证'; };
+document.head.appendChild(script);
+let pendingToken = '';
+async function submitToken() {
+  try {
+    const response = await fetch(location.pathname + '/complete', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({token: pendingToken})
+    });
+    if (!response.ok) throw new Error(`本机 MCP 未能保存验证结果（HTTP ${response.status}）`);
+    pendingToken = '';
+    status.textContent = '验证凭证已交回本机 MCP。可以关闭此页，让助手继续读取评论。';
+    button.textContent = '已完成验证';
+  } catch (error) {
+    status.textContent = error.message;
+    button.textContent = '重新提交验证结果';
+    button.disabled = false;
+  }
+}
+button.onclick = () => {
+  button.disabled = true;
+  if (pendingToken) { submitToken(); return; }
+  window.initNECaptcha({
+    captchaId, element: '#captcha', mode: 'popup', apiVersion: 2,
+    protocol: 'https', width: '320px', lang: 'zh-CN',
+    onVerify: async (error, data) => {
+      if (error || !data?.validate) {
+        status.textContent = '验证尚未通过，请重试。'; button.disabled = false; return;
+      }
+      pendingToken = `NEC:${captchaId.slice(0,8)}:${data.validate}`;
+      await submitToken();
+    },
+    onClose: () => { button.disabled = false; }
+  }, instance => instance.verify(), () => {
+    status.textContent = '验证码初始化失败，请检查网络后重试。'; button.disabled = false;
+  });
+};
+</script>
+</html>

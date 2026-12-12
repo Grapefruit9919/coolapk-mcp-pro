@@ -144,7 +144,7 @@ def test_anonymous_mode_skips_login_precheck(monkeypatch: pytest.MonkeyPatch) ->
     headers = asyncio.run(run())
 
     assert client.allow_anonymous is True
-    assert "X-App-Token" not in headers, "匿名请求不能带需要登录态才能生成的 token"
+    assert headers["X-App-Token"].startswith("v3"), "匿名读取同样需要设备签名"
     assert "Cookie" not in headers
 
 

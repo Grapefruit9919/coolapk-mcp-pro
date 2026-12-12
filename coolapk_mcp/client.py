@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import quote, quote_plus, urlsplit, urlunsplit
 
 import httpx
 
@@ -20,6 +20,9 @@ from coolapk_mcp import throttle
 from coolapk_mcp.auth.libauth import APK_CACHE_FILE
 from coolapk_mcp.auth.token_v3 import DEFAULT_APP_VERSION, DEFAULT_VERSION_CODE, generate_token_v3
 from coolapk_mcp.budget import Budget, BudgetExceeded, FetchResult
+from coolapk_mcp.captcha import (
+    CaptchaChallenge, CaptchaSession, credential_path, load_credential, parse_challenge,
+)
 from coolapk_mcp.config import AppConfig, has_valid_sessid
 
 logger = logging.getLogger(__name__)
@@ -176,12 +179,14 @@ class CoolapkError(Exception):
         kind: str = "api",
         retry_after: float | None = None,
         retryable: bool = False,
+        captcha: dict[str, str] | None = None,
     ):
         self.message = message
         self.error_code = error_code
         self.kind = kind
         self.retry_after = retry_after
         self.retryable = retryable
+        self.captcha = captcha
         super().__init__(message)
 
 
@@ -370,6 +375,10 @@ class CoolapkClient:
         # 单飞表：cache_key -> 在途请求的 Future，同 key 的并发 GET 共用一次网络请求
         self._inflight: dict[str, asyncio.Future] = {}
         self._blocked: dict[str, float] = {}
+        self._captcha_path = credential_path(self.config)
+        self._captcha_credential = load_credential(self._captcha_path)
+        self._captcha_challenge: CaptchaChallenge | None = None
+        self._captcha_session: CaptchaSession | None = None
         self._uid_index: dict[int, int] = {}
         self._token_value: str = ""
         self._token_at: float = 0.0
@@ -377,8 +386,7 @@ class CoolapkClient:
         self._token_fut: asyncio.Future | None = None
         self._index_dirty = False
         self._index_flush_task: asyncio.Task | None = None
-        # 匿名只读：COOLAPK_ALLOW_ANONYMOUS=1 且未登录时，不再本地预检拦截、
-        # 也不发 X-App-Token / Cookie（token 需要登录态 blob，匿名场景拿不到）
+        # 匿名只读不要求账号 Cookie，仍使用本机设备码签名。
         self.allow_anonymous = os.environ.get("COOLAPK_ALLOW_ANONYMOUS", "").strip().lower() in (
             "1", "true", "yes", "on",
         )
@@ -554,9 +562,7 @@ class CoolapkClient:
                 f"+CoolMarket/{DEFAULT_APP_VERSION}-{DEFAULT_VERSION_CODE}-universal"
             ),
         }
-        if not (self.allow_anonymous and not self.config.is_logged_in):
-            # 匿名只读时不带 X-App-Token：生成它需要登录态 auth blob，匿名场景本来就没有
-            headers["X-App-Token"] = await self._app_token()
+        headers["X-App-Token"] = await self._app_token()
         return headers
 
     def _get_cookie_header(self) -> str | None:
@@ -651,12 +657,17 @@ class CoolapkClient:
         # 不再白白消耗一次限速配额、也不再往风控上撞。base 用 urlsplit 取纯路径，
         # 与下方「验证码」分支写入时同一口径。
         base = urlsplit(path).path
+        credential = load_credential(self._captcha_path)
+        if credential != self._captcha_credential:
+            self._captcha_credential = credential
+            self._blocked.clear()
         if base not in self.CAPTCHA_UNLOCK_PATHS and self._endpoint_blocked(base):
             remaining = max(0.0, self._blocked.get(base, 0.0) - time.monotonic())
             raise CoolapkError(
                 f"端点 {base} 处于验证码冷却期（约 {remaining:.0f}s 后解除），本次请求未发出",
                 kind="captcha",
                 retry_after=remaining,
+                captcha=self._captcha_challenge.model_dump() if self._captcha_challenge else None,
             )
 
         if method != "GET":
@@ -732,6 +743,19 @@ class CoolapkClient:
             await self._limiter.acquire(throttle.bucket_for(base))
             headers = await self._build_headers()
             cookie = self._get_cookie_header()
+            credential = self._captcha_credential
+            # 验证凭证仅发给固定酷安 API；不随用户配置流向第三方地址。
+            if credential and self.config.api_base in (
+                "https://api.coolapk.com", "https://api2.coolapk.com",
+            ):
+                if credential.token and credential.field:
+                    url = str(httpx.URL(url).copy_merge_params(
+                        kwargs.pop("params", None) or {}
+                    ).copy_merge_params({credential.field: credential.token}))
+                if credential.token and not credential.field:
+                    parts = [part.strip() for part in (cookie or "").split(";")
+                             if part.strip() and part.partition("=")[0].strip() != "validate"]
+                    cookie = "; ".join([*parts, f"validate={quote_plus(credential.token)}"])
             if cookie:
                 headers["Cookie"] = cookie
             err: CoolapkError | None = None
@@ -864,6 +888,17 @@ class CoolapkClient:
                     status_code = int(status_code)
                 if isinstance(status_code, int):
                     error_code = error_code if error_code != -1 else status_code
+            challenge = parse_challenge(result)
+            if challenge is not None and "captcha" in str(result.get("messageStatus", "")):
+                if self._captcha_credential is not None:
+                    self._captcha_path.unlink(missing_ok=True)
+                    self._captcha_credential = None
+                self._captcha_challenge = challenge
+                self._blocked[base] = time.monotonic() + self.CAPTCHA_COOLDOWN
+                raise CoolapkError(
+                    message, error_code, kind="captcha", retry_after=self.CAPTCHA_COOLDOWN,
+                    captcha=challenge.model_dump(),
+                )
             # 403/captchaRequired 是登录态失效，必须先于「验证码」判定——
             # 否则 message 里的 captchaRequired 会被 "captcha" 子串抢判成图形验证码
             if error_code == 403 or "captchaRequired" in str(result):
@@ -1741,6 +1776,24 @@ class CoolapkClient:
 
     # ---- 验证码 ----
 
+    def captcha_status(self, start: bool = False) -> dict:
+        if start and self._captcha_challenge is not None:
+            if self._captcha_session is not None:
+                if (self._captcha_session.challenge != self._captcha_challenge
+                        or (self._captcha_session.completed.is_set()
+                            and load_credential(self._captcha_path) is None)):
+                    self._captcha_session.close()
+                    self._captcha_session = None
+            if self._captcha_session is None:
+                self._captcha_session = CaptchaSession.start(self._captcha_challenge, self._captcha_path)
+        if self._captcha_session is not None:
+            if self._captcha_session.completed.is_set():
+                return {"status": "credential_received", "hint": "验证凭证已收到，请重试原来的只读请求；是否通过以酷安响应为准"}
+            return {"status": "verification_required", "url": self._captcha_session.url,
+                    "hint": "请在本机打开链接并完成验证，再重试原请求；无需酷安桌面版"}
+        return {"status": "challenge_available" if self._captcha_challenge else "no_challenge",
+                "credential_saved": load_credential(self._captcha_path) is not None}
+
     async def request_validate(self, captcha: str, **extra) -> Any:
         """提交图形验证码校验（风控解锁）
 
@@ -2025,6 +2078,9 @@ class CoolapkClient:
         }
 
     async def close(self):
+        if self._captcha_session is not None:
+            await asyncio.to_thread(self._captcha_session.close)
+            self._captcha_session = None
         # 退出前把待落盘的 uid 索引刷掉：合并窗口里的脏数据不能丢。
         # 先等后台任务跑完（它可能正在写盘，取消会让线程继续跑而结果丢失），
         # 再无条件补一次写——无条件是因为 dirty 标记可能已被后台任务清掉、

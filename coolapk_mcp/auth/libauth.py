@@ -160,10 +160,8 @@ def get_blob() -> bytes:
         except (RuntimeError, OSError):
             blob = None
     if blob is None:
-        raise RuntimeError(
-            "libauth blob 未缓存（token V3 签名必需）。修复方式任选其一：\n"
-            f"  1. 把酷安 APK 放到 {APK_CACHE_FILE}，之后自动提取；\n"
-            f"  2. 手动把 libauth.so 提取出的 blob 放到 {BLOB_CACHE_FILE}。"
-        )
+        # 与桌面版相同的离线签名数据；新安装无需下载 APK 或运行桌面客户端。
+        blob = base64.b64decode(Path(__file__).with_name("auth_blob.b64").read_text().strip(),
+                                validate=True)
     _BLOB_MEM_CACHE = blob
     return blob

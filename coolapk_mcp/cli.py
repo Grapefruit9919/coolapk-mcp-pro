@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import click
+import httpx
 
 from coolapk_mcp import scoring
 from coolapk_mcp.boards import BOARD_URLS
@@ -60,6 +61,9 @@ def _output_error(err: CoolapkError):
         payload["retry_after"] = round(float(err.retry_after), 1)
     if err.retryable:
         payload["retryable"] = True
+    if err.captcha is not None:
+        payload["captcha"] = err.captcha
+        payload["next_action"] = "运行 coolapk captcha --feed-id <原帖ID>，完成本机人工验证后重试"
     click.echo(json.dumps(payload, ensure_ascii=False))
     sys.exit(1)
 
@@ -141,6 +145,33 @@ def _paging_meta(page: int, filled: int) -> dict:
 
 
 # ---- 浏览 ----
+
+
+@cli.command("device-init")
+@click.option("--use-env-proxy", is_flag=True, help="申请设备身份时使用环境变量中的代理")
+@async_command
+async def device_init(use_env_proxy):
+    """初始化独立游客设备身份；已有 DUID 时复用，不打开浏览器。"""
+    from coolapk_mcp.auth.device import decode_device_code, request_device_code
+    from coolapk_mcp.auth.libauth import get_blob
+
+    config = AppConfig.load()
+    if config.source == "desktop":
+        raise click.ClickException("请设置 COOLAPK_LOGIN_MODE=native 后初始化，避免覆盖桌面端身份")
+    get_blob()
+    try:
+        initialized = decode_device_code(config.device_code).startswith("DU")
+    except ValueError:
+        initialized = False
+    if initialized:
+        _output({"status": "ready", "identity": "duid", "reused": True})
+        return
+    try:
+        config.device_code = await request_device_code(use_env_proxy=use_env_proxy)
+    except (httpx.HTTPError, ValueError) as exc:
+        raise click.ClickException(f"设备身份申请失败（{type(exc).__name__}），可用 --use-env-proxy 重试") from exc
+    config.save()
+    _output({"status": "ready", "identity": "duid", "reused": False})
 
 
 @cli.command("home")
@@ -732,6 +763,29 @@ def _run_web_login() -> tuple[str | None, dict | None]:
 
     # status == "no_browser"：本机没有 Chrome/Edge，回退 pywebview
     return _run_pywebview_login(), None
+
+
+@cli.command("captcha")
+@click.option("--feed-id", required=True, type=click.IntRange(min=1), help="需要读取评论的帖子 ID")
+@click.option("--timeout", default=300, type=click.IntRange(min=1, max=900))
+@async_command
+async def captcha(feed_id: int, timeout: int):
+    """独立完成人机验证，不需要酷安桌面版；成功后仅重试一次评论读取。"""
+    async with CoolapkClient() as client:
+        path = f"/v6/feed/replyList?id={feed_id}&page=1&listType=lastupdate_desc"
+        try:
+            replies = await client.get(path)
+        except CoolapkError as error:
+            if error.captcha is None:
+                raise
+            state = client.captcha_status(start=True)
+            _output(state)
+            session = client._captcha_session
+            assert session is not None
+            if not await asyncio.to_thread(session.completed.wait, timeout):
+                raise CoolapkError("等待人工验证超时；未重试酷安请求", kind="captcha") from None
+            replies = await client.get(path)
+        _output({"status": "verified", "reply_count": len(replies)})
 
 
 @cli.command("login")

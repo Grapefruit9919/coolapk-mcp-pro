@@ -1,5 +1,42 @@
 # 来源声明（NOTICE）
 
+## 本地验证码修订版 0.8.0（2026-12-13）
+
+评论验证码配置解析、`NEC` 凭证格式与 `captchaField` 为空时使用 `validate`
+Cookie 的协议处理参考 coolapk-desktop/coolapk-desktop 的
+`src/utils/neteaseCaptcha.ts`、`src/api/coolapk.ts` 和
+`src-tauri/src/coolapk/client.rs`。本地验证页使用网易易盾官方 Web SDK，
+需要用户手动完成验证，不依赖酷安桌面客户端。
+
+独立 DUID 初始化协议和包内 `auth/auth_blob.b64` 参考同项目 v1.51.2 的
+`shuzilm.rs` 与 `auth_blob.b64`。DUID 协议的上游参考为
+kongwufang/szlm_res（MIT）；本实现使用新建合成标识，不复制上游设备身份。
+
+该参考项目适用以下许可：
+
+MIT License
+
+Copyright (c) 2026 coolapk-desktop
+Copyright (c) 2026 kongwufang (数盟 DUID 协议参考)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 本仓库代码基于以下开源项目修改：
 
 - **基座**：zjy2968466837/coolapk-mcp（2026-10-24 master 快照）

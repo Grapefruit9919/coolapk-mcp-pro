@@ -15,6 +15,11 @@
 
 </div>
 
+本 fork 的 0.8.0 增加独立设备初始化和评论验证码处理。无需桌面版或 APK：安装后
+运行一次 `coolapk device-init`，匿名读取时设置 `COOLAPK_ALLOW_ANONYMOUS=1`。
+已有账号可继续使用。详情见文末“本地评论验证码修订版”和
+[实测对比报告](docs/DESKTOP-COMPARISON.md)。下方保留的桌面版登录方式仍可选用。
+
 ## 接入哪些客户端
 
 **凡是支持 MCP 的客户端都能接入**——客户端只负责发起请求，服务端不用为每个客户端改代码。
@@ -54,7 +59,7 @@
 ## 安装
 
 ```bash
-git clone https://github.com/yufeng-liang/coolapk-mcp-pro.git
+git clone https://github.com/Grapefruit9919/coolapk-mcp-pro.git
 cd coolapk-mcp-pro
 py -m venv .venv
 .venv\Scripts\python -m pip install -e .
@@ -511,3 +516,26 @@ agent 侧使用指南（何时用酷安搜资料、话题映射表、风控礼�
 ## 许可
 
 MIT（见 [LICENSE](LICENSE)），基座来源与改动声明见 [NOTICE.md](NOTICE.md)。
+
+## 本地评论验证码修订版
+
+桌面版无需登录即可读取评论的对比结论、控制变量实测和限制，见
+[桌面版与 MCP 对比报告](docs/DESKTOP-COMPARISON.md)。有效 DUID 设备码是本次
+静默读取的关键。运行一次 `coolapk device-init` 即可申请并保存独立设备身份，
+已有 DUID 时会复用；不会打开浏览器，也不需要桌面客户端。该命令默认直连数盟服务，
+需要环境代理时加 `--use-env-proxy`。
+
+未登录读取时设置 `COOLAPK_ALLOW_ANONYMOUS=1`。包内附带离线签名数据，
+无需额外下载 APK。现有账号可继续使用；设置 `COOLAPK_LOGIN_MODE=native` 可避免
+自动读取桌面端登录态。正常的 MCP 请求不会重复申请身份。
+
+`0.8.0` 支持酷安评论接口的网易易盾人机验证，不需要安装或运行酷安桌面版。
+普通调用保持静默。遇到结构化验证码响应时，先调用
+`coolapk_captcha(action="start")` 获取本机验证链接，用户完成验证后重试原来的只读工具。
+`coolapk_captcha(action="status")` 可查看凭证是否收到。验证未通过、取消或超时不会自动循环请求。
+验证页只绑定 `127.0.0.1`，应在运行 MCP 的同一台电脑上打开。
+凭证在 `~/.coolapk-mcp/captcha-*.json` 中按账号、设备和登录态隔离保存；失效后重新验证。
+实测只确认人工验证后的首次请求成功，不能保证凭证跨请求或跨进程长期有效。
+
+CLI 也可独立运行：`coolapk captcha --feed-id 75327150`，会输出本机验证链接并等待人工验证，
+收到凭证后仅重试一次评论请求。验证码由用户手动完成。

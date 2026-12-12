@@ -626,9 +626,13 @@ def _catch_api_error(fn):
                 # 下次调用重建并重新读 config——桌面端重登后直接重试即可生效
                 logger.info("检测到登录态失效，关闭并丢弃旧 client")
                 await _reset_client()
-            return _error_json(
+            payload = json.loads(_error_json(
                 e.message, e.kind, e.error_code, e.retry_after, e.retryable
-            )
+            ))
+            if e.captcha is not None:
+                payload["captcha"] = e.captcha
+                payload["next_action"] = "调用 coolapk_captcha(action='start') 获取本机验证链接；完成后重试原请求"
+            return json.dumps(payload, ensure_ascii=False)
         except (asyncio.TimeoutError, httpx.HTTPError) as exc:
             logger.warning("工具 %s 网络异常：%s", getattr(fn, "__name__", "?"), exc)
             # retryable=True 与 README 的「network 可重试」保持一致：只有显式
@@ -1349,6 +1353,19 @@ async def coolapk_suggest(keyword: str) -> str:
             if word and not word.startswith("搜索"):
                 words.append(word)
     return json.dumps({"suggests": words[:8]}, ensure_ascii=False)
+
+
+@mcp.tool()
+@_catch_api_error
+async def coolapk_captcha(action: str = "status") -> str:
+    """评论等只读请求要求验证码时使用。start 返回本机人工验证链接；status 查看进度。
+
+    不自动打开窗口、不解验证码、不发帖。用户完成验证后重试原来的只读工具即可。
+    """
+    if action not in ("start", "status"):
+        return _error_json("action 仅允许 start 或 status", "api")
+    client = await _get_client()
+    return json.dumps(client.captcha_status(start=action == "start"), ensure_ascii=False)
 
 
 @mcp.tool()
